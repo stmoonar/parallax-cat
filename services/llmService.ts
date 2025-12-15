@@ -61,247 +61,96 @@ function parseThinkingAndContent(rawContent: string): {
   return { thinking: "", content: rawContent.trim() };
 }
 
-// AI 辅助解析时间表达为结构化格式
-async function parseTimeWithAI(
-  timeExpression: string,
-  apiUrl: string
-): Promise<{ type: string; [key: string]: any } | null> {
-  const now = new Date();
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
 
-  const currentInfo = {
-    year: now.getFullYear(),
-    month: now.getMonth() + 1,
-    day: now.getDate(),
-    hour: now.getHours(),
-    minute: now.getMinutes(),
-    weekday: [
-      "Sunday",
-      "Monday",
-      "Tuesday",
-      "Wednesday",
-      "Thursday",
-      "Friday",
-      "Saturday",
-    ][now.getDay()],
-  };
+// 解析绝对时间字符串 YYYY-MM-DD HH:MM
+function parseAbsoluteTime(timeStr: string): Date | null {
+  // 支持格式: YYYY-MM-DD HH:MM 或 YYYY-MM-DD HH:MM:SS
+  const match = timeStr.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
 
-  const tomorrowInfo = {
-    year: tomorrow.getFullYear(),
-    month: tomorrow.getMonth() + 1,
-    day: tomorrow.getDate(),
-  };
-
-  const prompt = `TODAY: ${currentInfo.year}-${String(
-    currentInfo.month
-  ).padStart(2, "0")}-${String(currentInfo.day).padStart(2, "0")} ${String(
-    currentInfo.hour
-  ).padStart(2, "0")}:${String(currentInfo.minute).padStart(2, "0")} (${
-    currentInfo.weekday
-  })
-TOMORROW: ${tomorrowInfo.year}-${String(tomorrowInfo.month).padStart(
-    2,
-    "0"
-  )}-${String(tomorrowInfo.day).padStart(2, "0")}
-
-Parse: "${timeExpression}"
-
-Output JSON formats:
-1. Relative: {"type":"duration","seconds":NUMBER}
-2. Today's time: {"type":"today","hour":NUMBER,"minute":NUMBER}
-3. Future date: {"type":"date","year":NUMBER,"month":NUMBER,"day":NUMBER,"hour":NUMBER,"minute":NUMBER}
-
-Rules:
-- Use 24-hour format (0-23)
-- "tomorrow" means ${tomorrowInfo.year}-${tomorrowInfo.month}-${
-    tomorrowInfo.day
+  if (!match) {
+    // 尝试更宽松的解析
+    const date = new Date(timeStr);
+    return isNaN(date.getTime()) ? null : date;
   }
-- PM times: add 12 to hour if hour < 12
 
-Examples:
-- "7pm" → {"type":"today","hour":19,"minute":0}
-- "tomorrow 9am" → {"type":"date","year":${tomorrowInfo.year},"month":${
-    tomorrowInfo.month
-  },"day":${tomorrowInfo.day},"hour":9,"minute":0}
-- "30 minutes" → {"type":"duration","seconds":1800}
+  const [, year, month, day, hour, minute, second = "0"] = match;
+  const date = new Date(
+    parseInt(year),
+    parseInt(month) - 1, // JS 月份从 0 开始
+    parseInt(day),
+    parseInt(hour),
+    parseInt(minute),
+    parseInt(second)
+  );
 
-JSON:`;
-
-  try {
-    const response = await fetch(apiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        max_tokens: 100,
-        messages: [{ role: "user", content: prompt }],
-        stream: false,
-      }),
-    });
-
-    if (!response.ok) return null;
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || "";
-    const jsonMatch = content.match(/\{[^}]+\}/);
-    if (!jsonMatch) return null;
-
-    return JSON.parse(jsonMatch[0]);
-  } catch (error) {
-    console.error("AI time parsing failed:", error);
-    return null;
-  }
+  return isNaN(date.getTime()) ? null : date;
 }
 
-// 将提醒时间（秒或绝对时间）解析为 delaySeconds
-async function parseReminderDelay(
-  raw: string,
-  apiUrl: string
-): Promise<number | undefined> {
-  // 统一格式：去空白、全角冒号转半角
-  const value = raw.replace(/：/g, ":").trim().toLowerCase();
-
-  // 纯数字 -> 直接当作秒数
-  if (/^\d+$/.test(value)) {
-    return Math.max(0, parseInt(value, 10));
-  }
-
-  // 英文时间表达 (5 seconds, 10 minutes, 1 hour, etc.)
-  const durationMatch = value.match(
-    /^(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)$/i
-  );
-  if (durationMatch) {
-    const num = parseInt(durationMatch[1], 10);
-    const unit = durationMatch[2].toLowerCase();
-    if (unit.startsWith("s")) return num; // seconds
-    if (unit.startsWith("m")) return num * 60; // minutes
-    if (unit.startsWith("h")) return num * 3600; // hours
-  }
-
-  // HH:mm 或 HH:mm:ss（支持 24h）
-  const timeOfDayMatch = value.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-  if (timeOfDayMatch) {
-    const now = new Date();
-    const target = new Date(now);
-    target.setHours(
-      parseInt(timeOfDayMatch[1], 10),
-      parseInt(timeOfDayMatch[2], 10),
-      parseInt(timeOfDayMatch[3] || "0", 10),
-      0
-    );
-    // 如果时间已过，顺延到次日
-    if (target.getTime() <= now.getTime()) {
-      target.setDate(target.getDate() + 1);
-    }
-    return Math.max(0, Math.ceil((target.getTime() - now.getTime()) / 1000));
-  }
-
-  // 自然语言时间（如 “10点53”, “10点半”, “下午3点”, “明天10点”）
-  const dayOffset = /后天/.test(value) ? 2 : /明天/.test(value) ? 1 : 0;
-
-  const isPM = /(下午|傍晚|晚上|夜里|晚间|pm|中午)/i.test(value);
-  const isAM = /(上午|早上|清晨|am)/i.test(value);
-
-  const naturalMatch = value.match(
-    /(\d{1,2})点(?:(\d{1,2})分?)?(半|一刻|三刻)?/
-  );
-  if (naturalMatch) {
-    let hour = parseInt(naturalMatch[1], 10);
-    let minute = 0;
-
-    if (naturalMatch[3]) {
-      if (naturalMatch[3] === "半") minute = 30;
-      else if (naturalMatch[3] === "一刻") minute = 15;
-      else if (naturalMatch[3] === "三刻") minute = 45;
-    } else if (naturalMatch[2]) {
-      minute = parseInt(naturalMatch[2], 10);
-    }
-
-    if (isPM && hour < 12) hour += 12;
-    if (isAM && hour === 12) hour = 0;
-
-    if (hour >= 0 && hour < 24 && minute >= 0 && minute < 60) {
-      const now = new Date();
-      const target = new Date(now);
-      target.setDate(target.getDate() + dayOffset);
-      target.setHours(hour, minute, 0, 0);
-
-      if (target.getTime() <= now.getTime()) {
-        target.setDate(target.getDate() + 1);
-      }
-      return Math.max(0, Math.ceil((target.getTime() - now.getTime()) / 1000));
-    }
-  }
-
-  // 绝对时间（Date 可解析的字符串）
-  const asDate = new Date(value);
-  if (!isNaN(asDate.getTime())) {
-    return Math.max(0, Math.ceil((asDate.getTime() - Date.now()) / 1000));
-  }
-
-  // 无法解析
-  return undefined;
-}
-
-// 解析提醒命令 - 支持多种格式
+// 解析提醒命令 - 支持 DELAY 和 AT 两种格式
 async function parseReminder(
   text: string,
-  apiUrl: string
+  _apiUrl: string
 ): Promise<{
   cleanText: string;
   reminder?: { task: string; delaySeconds: number };
 }> {
-  // 支持多种格式:
-  // 1. [[REMINDER|Task|Time]]
-  // 2. [REMINDER|Task|Time]
-  // 3. | REMINDER | Task | Time |
-  // 4. REMINDER: Task | Time
+  // 匹配 [[REMINDER|Task|TimeSpec]]
+  const pattern = /\[\[REMINDER\s*\|\s*(.*?)\s*\|\s*(DELAY|AT)\s*:\s*(.*?)\s*\]\]/i;
+  const match = text.match(pattern);
 
-  const patterns = [
-    // [[REMINDER|Task|Time]] 标准格式
-    /\[\[REMINDER\s*[|:]\s*(.*?)\s*\|\s*(.*?)\s*\]\]/i,
-    // [REMINDER|Task|Time] 单括号
-    /\[REMINDER\s*[|:]\s*(.*?)\s*\|\s*(.*?)\s*\]/i,
-    // | REMINDER | Task | Time | 管道分隔
-    /\|\s*REMINDER\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|/i,
-    // REMINDER: Task | Time 或 REMINDER: Task @ Time
-    /REMINDER\s*[:：]\s*(.*?)\s*[|@]\s*(.+)/i,
-  ];
+  if (!match) {
+    // 尝试匹配旧格式并清理
+    const legacyPattern = /\[\[REMINDER\s*\|.*?\]\]/gi;
+    const cleanText = text.replace(legacyPattern, "").trim();
+    return { cleanText: cleanText || text };
+  }
 
-  for (const pattern of patterns) {
-    const match = text.match(pattern);
-    if (match) {
-      const task = match[1].trim();
-      const timeStr = match[2].trim();
+  const task = match[1].trim();
+  const timeType = match[2].toUpperCase();
+  const timeValue = match[3].trim();
+  const cleanText = text.replace(pattern, "").trim();
 
-      if (!task || !timeStr) continue;
+  if (!task) {
+    return { cleanText: cleanText || text };
+  }
 
-      console.log("[parseReminder] Found reminder:", { task, timeStr });
-      const delaySeconds = await parseReminderDelay(timeStr, apiUrl);
-      console.log("[parseReminder] Parsed delay:", delaySeconds);
+  let delaySeconds: number | undefined;
 
-      // Always remove the REMINDER tag from display text
-      const cleanText = text.replace(pattern, "").trim();
+  if (timeType === "DELAY") {
+    // DELAY:秒数 - 直接使用
+    delaySeconds = parseInt(timeValue, 10);
+    if (isNaN(delaySeconds) || delaySeconds <= 0) {
+      console.warn("[parseReminder] Invalid DELAY value:", timeValue);
+      return { cleanText: cleanText || text };
+    }
+  } else if (timeType === "AT") {
+    // AT:YYYY-MM-DD HH:MM - 计算到目标时间的秒数
+    const targetTime = parseAbsoluteTime(timeValue);
+    if (!targetTime) {
+      console.warn("[parseReminder] Invalid AT value:", timeValue);
+      return { cleanText: cleanText || text };
+    }
 
-      if (delaySeconds !== undefined && delaySeconds > 0) {
-        return {
-          cleanText: cleanText || "Done! ✓",
-          reminder: {
-            task,
-            delaySeconds,
-          },
-        };
-      } else {
-        // Time parsing failed, but still remove the tag
-        console.warn("[parseReminder] Failed to parse time:", timeStr);
-        return {
-          cleanText: cleanText || `Couldn't parse time: "${timeStr}"`,
-        };
-      }
+    const now = Date.now();
+    // 向上取整到下一分钟，避免显示误差
+    delaySeconds = Math.ceil((targetTime.getTime() - now) / 1000 / 60) * 60;
+
+    // 如果时间已过，返回错误
+    if (delaySeconds <= 0) {
+      console.warn("[parseReminder] Target time is in the past:", timeValue);
+      return { cleanText: cleanText || `(Time already passed: ${timeValue})` };
     }
   }
 
-  return { cleanText: text };
+  if (delaySeconds && delaySeconds > 0) {
+    console.log("[parseReminder] Success:", { task, timeType, timeValue, delaySeconds });
+    return {
+      cleanText: cleanText || "Done! ✓",
+      reminder: { task, delaySeconds },
+    };
+  }
+
+  return { cleanText: cleanText || text };
 }
 
 class LlmService {
