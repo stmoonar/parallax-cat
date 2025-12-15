@@ -27,6 +27,7 @@ import {
   Reminder,
 } from "./types";
 import { llmService } from "./services/llmService";
+import { soundService } from "./services/soundService";
 import { useChatLayout } from "./hooks/useChatLayout";
 
 import {
@@ -244,7 +245,7 @@ const App: React.FC = () => {
     if (catState !== CatState.IDLE && catState !== CatState.SLEEPING) {
       timeout = setTimeout(() => {
         setCatState(CatState.IDLE);
-      }, 3000);
+      }, catState === CatState.ALERT ? 2000 : 3000); // ALERT 状态持续2秒
     }
     return () => clearTimeout(timeout);
   }, [catState]);
@@ -256,6 +257,7 @@ const App: React.FC = () => {
       if (
         catState === CatState.THINKING ||
         catState === CatState.SURPRISED ||
+        catState === CatState.ALERT ||
         !text
       ) {
         return;
@@ -343,7 +345,8 @@ const App: React.FC = () => {
 
   // Trigger a reminder - called when timer fires
   const triggerReminder = useCallback((id: string, task: string) => {
-    setCatState(CatState.SURPRISED);
+    setCatState(CatState.ALERT);
+    soundService.playNotificationSound();
     // setIsChatOpen(true); // Don't auto-open chat as per user request (Dec 2025)
 
     // 使用 Electron 系统通知 (sound handled by system)
@@ -609,7 +612,8 @@ const App: React.FC = () => {
           targetPhase: undefined,
         };
         setPomodoro(next); // Only update state, don't persist to localStorage
-        setCatState(CatState.SURPRISED);
+        setCatState(CatState.ALERT);
+        soundService.playNotificationSound();
         // Show speech after surprised emote fades
         setTimeout(() => {
           generateAISpeech(
@@ -643,6 +647,7 @@ const App: React.FC = () => {
         };
         setPomodoro(next); // Only update state, don't persist to localStorage
         setCatState(CatState.THINKING);
+        soundService.playNotificationSound();
         // Show speech after a delay so it doesn't conflict with THINKING emote
         setTimeout(() => {
           generateAISpeech("Break ended, starting a new focus session");

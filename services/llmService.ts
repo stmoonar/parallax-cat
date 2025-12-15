@@ -37,16 +37,16 @@ function parseThinkingAndContent(rawContent: string): {
     const thinking = rawContent
       .substring(startIdx + thinkStartTag.length, endIdx)
       .trim();
-    const content = rawContent.substring(endIdx + thinkEndTag.length).trim();
-    return { thinking, content };
+    const content = cleanSpecialTokens(rawContent.substring(endIdx + thinkEndTag.length));
+    return { thinking, content: content.trim() };
   }
 
   // 情况2: 只有 </think> 没有 <think>（可能是流式传输丢失了开头）
   // 把 </think> 之前的内容都当作思考内容
   if (endIdx !== -1 && startIdx === -1) {
     const thinking = rawContent.substring(0, endIdx).trim();
-    const content = rawContent.substring(endIdx + thinkEndTag.length).trim();
-    return { thinking, content };
+    const content = cleanSpecialTokens(rawContent.substring(endIdx + thinkEndTag.length));
+    return { thinking, content: content.trim() };
   }
 
   // 情况3: 只有 <think> 没有 </think>（思考还未结束）
@@ -58,7 +58,18 @@ function parseThinkingAndContent(rawContent: string): {
   }
 
   // 情况4: 没有思考标签，全部作为正式内容
-  return { thinking: "", content: rawContent.trim() };
+  const cleanContent = cleanSpecialTokens(rawContent);
+  return { thinking: "", content: cleanContent.trim() };
+}
+
+// 清理特殊标记 token
+function cleanSpecialTokens(text: string): string {
+  return text
+    .replace(/<\|im_start\|>/gi, '')
+    .replace(/<\|im_end\|>/gi, '')
+    .replace(/<\|endoftext\|>/gi, '')
+    .replace(/<\|im_sep\|>/gi, '')
+    .replace(/<\|(assistant|user|system)\|>/gi, '');
 }
 
 
@@ -187,7 +198,7 @@ class LlmService {
     const finalSystemPrompt = systemPrompt || DEFAULT_SYSTEM_PROMPT;
 
     // Add user message to history (without time)
-    const userMessage = disableThinking ? `${message} \\no_think` : message;
+    const userMessage = disableThinking ? `${message} \no_think` : message;
     this.history.push({ role: "user", content: userMessage });
 
     // Add current time only to the current request
@@ -233,7 +244,9 @@ class LlmService {
       let contentStarted = false;
 
       const unsubChunk = window.electronAPI.onStreamChunk(({ content }) => {
-        fullContent += content;
+        // 先清理特殊 token，避免干扰思考标签检测
+        const cleanedContent = cleanSpecialTokens(content);
+        fullContent += cleanedContent;
 
         const hasStartTag = fullContent.includes("<think>");
         const hasEndTag = fullContent.includes("</think>");
@@ -306,7 +319,7 @@ class LlmService {
           }
         } else if (!thinkingStarted && !hasStartTag && !hasEndTag) {
           // 没有任何思考标签的情况，直接输出内容
-          mainContent = fullContent;
+          mainContent = cleanSpecialTokens(fullContent);
           if (!contentStarted && mainContent) {
             contentStarted = true;
             callbacks.onContentStart?.();
@@ -323,7 +336,7 @@ class LlmService {
         this.history.push({ role: "assistant", content: fullContent });
 
         callbacks.onComplete?.({
-          text: cleanText || "Meow? (Empty response)",
+          text: cleanSpecialTokens(cleanText) || "Meow? (Empty response)",
           thinking: thinking || undefined,
           reminder,
         });
@@ -374,7 +387,7 @@ class LlmService {
     const finalSystemPrompt = systemPrompt || DEFAULT_SYSTEM_PROMPT;
 
     // Add user message to history (without time)
-    const userMessage = disableThinking ? `${message} \\no_think` : message;
+    const userMessage = disableThinking ? `${message} \no_think` : message;
     this.history.push({ role: "user", content: userMessage });
 
     // Add current time only to the current request
@@ -443,7 +456,7 @@ class LlmService {
       this.history.push({ role: "assistant", content: rawContent });
 
       return {
-        text: cleanText || "Meow? (Empty response)",
+        text: cleanSpecialTokens(cleanText) || "Meow? (Empty response)",
         thinking: thinking || undefined,
         reminder,
       };

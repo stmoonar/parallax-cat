@@ -5,6 +5,7 @@ export enum CatState {
   THINKING = "THINKING",
   TALKING = "TALKING",
   SURPRISED = "SURPRISED",
+  ALERT = "ALERT",  // 新增：提醒触发时的状态
 }
 
 export interface Message {

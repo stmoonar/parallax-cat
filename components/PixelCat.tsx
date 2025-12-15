@@ -228,13 +228,17 @@ const PixelCat: React.FC<PixelCatProps> = ({ state, onClick, speechBubble }) => 
   const animations: Record<CatState, TargetAndTransition> = {
     [CatState.IDLE]: { y: 0 },
     [CatState.SLEEPING]: { y: 0 },
-    [CatState.HAPPY]: { 
+    [CatState.HAPPY]: {
       y: [0, -20, 0, -10, 0],
-      transition: { duration: 0.8, ease: "easeOut" } 
+      transition: { duration: 0.8, ease: "easeOut" }
     },
     [CatState.THINKING]: { rotate: [0, 1, -1, 0], transition: { repeat: Infinity, duration: 1.5 } },
     [CatState.TALKING]: { y: [0, -2, 0], transition: { repeat: Infinity, duration: 0.15 } },
     [CatState.SURPRISED]: { scale: [1, 1.05, 1], transition: { duration: 0.2 } },
+    [CatState.ALERT]: {
+      x: [0, -5, 5, -5, 5, -3, 3, 0],
+      transition: { duration: 0.5, ease: "easeInOut" }
+    },
   };
 
   return (
@@ -323,12 +327,12 @@ const PixelCat: React.FC<PixelCatProps> = ({ state, onClick, speechBubble }) => 
             </motion.div>
           )}
 
-          {!speechBubble && state === CatState.SURPRISED && (
-            <motion.div 
+          {(!speechBubble && state === CatState.SURPRISED || state === CatState.ALERT) && (
+            <motion.div
               key="surprised"
-              initial={{ opacity: 0, scale: 0.5 }} 
+              initial={{ opacity: 0, scale: 0.5 }}
               animate={{ opacity: 1, scale: 1.2 }}
-              exit={{ opacity: 0 }} 
+              exit={{ opacity: 0 }}
               className="mb-3"
             >
               {renderGrid(EXCLAMATION_FRAME, (c) => getEmoteColor(c, 'exclamation'), 5)}
