@@ -482,16 +482,28 @@ class LlmService {
     const { apiUrl } = settings;
 
     // Ultra-concise prompt for short reactions only
-    const speechPrompt = `You are a cute pixel cat. React to: "${actionContext}"
+    const speechPrompt = `${actionContext}
 
-Reply with EXACTLY ONE short phrase (2-5 words).
+React as a cute pixel cat. Output ONLY in this format:
+[[SPEECH|your reaction here]]
 
-DO NOT list multiple options. DO NOT use line breaks. Just ONE phrase. /no_think`;
+Examples:
+"User added task: Learn React" → [[SPEECH|React? Cool choice! 🐾]]
+"User completed task: Homework" → [[SPEECH|Homework done! Proud of you~]]
+"User is petting the cat" → [[SPEECH|Purrr~ Love you! ♡]]
+
+Rules:
+- Max 12 words
+- Speak to user directly (use "you", NOT "the user")
+- Reference what they did
+- NO explanations, NO thinking, just [[SPEECH|...]]
+
+\no_think`;
 
     const messages = [{ role: "user", content: speechPrompt }];
 
     const requestBody = JSON.stringify({
-      max_tokens: 32,
+      max_tokens: 128, // Enough tokens to output complete [[SPEECH|...]] format
       messages: messages,
       stream: false,
       // temperature: 0.7, // Removed to match working curl request
@@ -533,17 +545,27 @@ DO NOT list multiple options. DO NOT use line breaks. Just ONE phrase. /no_think
       // Extract only content after </think> tag
       const { content } = parseThinkingAndContent(rawContent);
 
-      // Clean up response: remove quotes, trim, remove newlines
-      let speech = content
-        .replace(/^["']|["']$/g, "")
-        .replace(/\n/g, " ")
-        .trim();
+      // Parse [[SPEECH|...]] format
+      const speechPattern = /\[\[SPEECH\s*\|\s*(.*?)\s*\]\]/i;
+      const match = content.match(speechPattern);
+
+      let speech = "";
+      if (match && match[1]) {
+        // Successfully extracted from [[SPEECH|...]] format
+        speech = match[1].trim();
+      } else {
+        // Fallback: clean up raw content
+        speech = content
+          .replace(/^["']|["']$/g, "")
+          .replace(/\n/g, " ")
+          .trim();
+      }
 
       console.log("[QuickSpeech] Processed Speech:", speech);
 
       // Limit to reasonable length for speech bubble
-      if (speech.length > 25) {
-        speech = speech.substring(0, 22) + "...";
+      if (speech.length > 30) {
+        speech = speech.substring(0, 27) + "...";
       }
 
       return speech || "";
